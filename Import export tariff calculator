@@ -1,0 +1,232 @@
+// ImportExportTariffCalculator.jsx
+// Single-file React component (default export) designed as a standalone page.
+// Tailwind CSS classes used for styling (no imports required if your project already uses Tailwind).
+// Features:
+// - HS code lookup (optional) using a configurable HS lookup API.
+// - Country-specific tariff API integration hooks (examples for GOV.UK, Canada, WTO). Replace API keys/URLs as needed.
+// - Manual fallback: let user enter a tariff % if an API isn't available.
+// - Structured data (JSON-LD) + SEO meta tags for better Google search appearance.
+// - Exports a simple HTML page-like component you can deploy to Vercel/Netlify.
+
+import React, { useState } from "react";
+
+export default function ImportExportTariffCalculator() {
+  const [origin, setOrigin] = useState("");
+  const [destination, setDestination] = useState("");
+  const [hsCode, setHsCode] = useState("");
+  const [declaredValue, setDeclaredValue] = useState(0);
+  const [shippingCost, setShippingCost] = useState(0);
+  const [tariffRate, setTariffRate] = useState(null); // percent, e.g. 5 for 5%
+  const [vatRate, setVatRate] = useState(null); // percent
+  const [otherTaxes, setOtherTaxes] = useState(0); // flat or percent toggle below
+  const [otherIsPercent, setOtherIsPercent] = useState(false);
+  const [currency, setCurrency] = useState("USD");
+  const [notes, setNotes] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  // Configurable API endpoints: replace with your own proxy/backend keys to avoid exposing sensitive keys client-side.
+  const API_CONFIG = {
+    hsLookup: {
+      // Example: Easyship HS codes endpoint (demo). Replace with real endpoint in production.
+      url: "https://api.easyship.com/hs-codes",
+      docs: "https://developers.easyship.com/docs/hs-codes-address-validation-and-tds-features",
+    },
+    uk: {
+      tariffApi: "https://api.gov.uk/trade-tariff/commodities",
+      docs: "https://www.api.gov.uk/hmrc/gov-uk-trade-tariff-api/",
+    },
+    canada: {
+      tariffApi: "https://ccp-pcc.cbsa-asfc.cloud-nuage.canada.ca/en/carm-api/tariff-codes",
+      docs: "https://ccp-pcc.cbsa-asfc.cloud-nuage.canada.ca/en/carm-api/tariff-codes",
+    },
+    wto: {
+      docs: "https://apiportal.wto.org/",
+    },
+  };
+
+  // Utility: format money
+  const fmt = (n) => {
+    if (Number.isNaN(Number(n))) return "0.00";
+    return Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  // Calculate duties & taxes
+  const compute = () => {
+    const value = parseFloat(declaredValue) || 0;
+    const ship = parseFloat(shippingCost) || 0;
+    const rate = tariffRate !== null ? parseFloat(tariffRate) : 0;
+    const vat = vatRate !== null ? parseFloat(vatRate) : 0;
+
+    const customsBase = value + ship; // common approach; some countries use CIF or add insurance
+    const duty = (customsBase * rate) / 100;
+    const other = otherIsPercent ? (customsBase * parseFloat(otherTaxes || 0)) / 100 : parseFloat(otherTaxes || 0);
+    const vatBase = customsBase + duty + other; // VAT often applied on value + duty + other
+    const vatAmt = (vatBase * (vat || 0)) / 100;
+    const total = value + ship + duty + other + vatAmt;
+
+    return {
+      customsBase: fmt(customsBase),
+      duty: fmt(duty),
+      other: fmt(other),
+      vatAmt: fmt(vatAmt),
+      total: fmt(total),
+    };
+  };
+
+  // Example: Fetch tariff rate from country-specific API (placeholder).
+  // IMPORTANT: Do not call public APIs that require credentials from client-side in production.
+  const fetchTariffRate = async () => {
+    setLoading(true);
+    setError(null);
+    setTariffRate(null);
+
+    try {
+      // Example behavior: if destination is UK, call GOV.UK Trade Tariff API
+      if (!hsCode) {
+        throw new Error("Please enter an HS code (at least 6 digits) or enter tariff manually.");
+      }
+
+      if (destination.toLowerCase() === "uk" || destination.toLowerCase() === "united kingdom") {
+        // GOV.UK API expects a commodity code path; this is a demo call — in production use server-side proxy.
+        const commodity = hsCode.replace(/\D/g, "");
+        const url = `https://www.trade-tariff.service.gov.uk/api/commodities/${commodity}`;
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error("GOV.UK tariff lookup failed (status " + res.status + ")");
+        }
+        const data = await res.json();
+        // The structure can be complex; here we look for the first 'duty' rate as demo
+        // NOTE: Production: parse properly and handle preferential/regime rules
+        const dutyText = (data && data.duty && data.duty.duty_expression) || null;
+        // Fallback: try to extract percentage like '5%'
+        const pctMatch = dutyText ? dutyText.match(/(\d+(?:\.\d+)?)\s*%/) : null;
+        if (pctMatch) {
+          setTariffRate(parseFloat(pctMatch[1]));
+          setNotes("Rate parsed from GOV.UK Trade Tariff (may be complex; check regimes).");
+        } else {
+          setError("Couldn't parse a simple tariff percentage from the GOV.UK response; open details in notes.");
+          setNotes(JSON.stringify(data).slice(0, 1200));
+        }
+      } else {
+        // If not UK, try WTO or prompt user to enter manually — here we demonstrate a WTO metadata call placeholder.
+        // In practice, integrate WTO API or country-level APIs and a product classification service (e.g., Easyship, Avalara).
+        setError("Auto-lookup only configured for UK demo. Connect WTO/MarketAccessMap/other APIs for more countries.");
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const results = compute();
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6 md:p-12 font-sans">
+      {/* SEO + Structured data (rendered server-side for best results). If you deploy statically, consider adding these to your HTML head. */}
+      <head>
+        <title>Import/Export Tariff Calculator — HS Code Duty & Taxes</title>
+        <meta name="description" content="Calculate customs duties, VAT and total landed cost quickly for imports/exports. HS code lookup and country tariff API-ready." />
+        <link rel="canonical" href="https://yourdomain.com/tariff-calculator" />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "WebApplication",
+          "name": "ImportExport Tariff Calculator",
+          "url": "https://yourdomain.com/tariff-calculator",
+          "description": "Calculate import tariffs and taxes using HS codes and country tariff data.",
+        }) }} />
+      </head>
+
+      <main className="max-w-4xl mx-auto bg-white shadow-md rounded-2xl p-6">
+        <h1 className="text-2xl md:text-3xl font-bold mb-3">Import / Export Tariff Calculator</h1>
+        <p className="text-sm text-gray-600 mb-4">Enter HS code, origin/destination and declared value — use API lookup for supported countries or enter tariff manually.</p>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-gray-700">Origin Country</label>
+            <input value={origin} onChange={(e)=>setOrigin(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" placeholder="e.g. Pakistan" />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-700">Destination Country</label>
+            <input value={destination} onChange={(e)=>setDestination(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" placeholder="e.g. United Kingdom or UK" />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700">HS Code (6-10 digits)</label>
+            <input value={hsCode} onChange={(e)=>setHsCode(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" placeholder="e.g. 420221 (bags)" />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700">Declared Value ({currency})</label>
+            <input type="number" value={declaredValue} onChange={(e)=>setDeclaredValue(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700">Shipping Cost ({currency})</label>
+            <input type="number" value={shippingCost} onChange={(e)=>setShippingCost(e.target.value)} className="mt-1 block w-full rounded-lg border p-2" />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700">Tariff Rate (%) — leave blank to auto-lookup</label>
+            <input type="number" value={tariffRate === null ? "" : tariffRate} onChange={(e)=>setTariffRate(e.target.value === "" ? null : e.target.value)} className="mt-1 block w-full rounded-lg border p-2" placeholder="e.g. 5" />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-700">VAT / Sales Tax Rate (%)</label>
+            <input type="number" value={vatRate === null ? "" : vatRate} onChange={(e)=>setVatRate(e.target.value === "" ? null : e.target.value)} className="mt-1 block w-full rounded-lg border p-2" placeholder="e.g. 20" />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-xs font-semibold text-gray-700">Other taxes or fees (value or %)</label>
+            <div className="flex gap-2 mt-1">
+              <input type="number" value={otherTaxes} onChange={(e)=>setOtherTaxes(e.target.value)} className="flex-1 rounded-lg border p-2" placeholder="e.g. 50 or 2 for 2%" />
+              <div className="flex items-center gap-2">
+                <label className="text-xs">%?</label>
+                <input type="checkbox" checked={otherIsPercent} onChange={(e)=>setOtherIsPercent(e.target.checked)} className="h-4 w-4" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 flex gap-2 items-center">
+          <button onClick={fetchTariffRate} className="px-4 py-2 rounded-md bg-indigo-600 text-white font-semibold shadow">Auto lookup tariff</button>
+          <button onClick={()=>{ setTariffRate(null); setVatRate(null); setOtherTaxes(0); setOtherIsPercent(false); setError(null); setNotes(""); }} className="px-4 py-2 rounded-md border">Reset</button>
+          {loading && <span className="text-sm text-gray-500">Looking up…</span>}
+        </div>
+
+        {error && <div className="mt-4 text-sm text-red-600">Error: {error}</div>}
+        {notes && <div className="mt-3 text-sm text-gray-700 whitespace-pre-wrap">Notes: {notes}</div>}
+
+        <section className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="p-4 border rounded-lg bg-gray-50">
+            <h3 className="font-semibold">Breakdown</h3>
+            <dl className="mt-3 text-sm text-gray-800">
+              <div className="flex justify-between py-1"><dt>Customs Base (value + shipping)</dt><dd>{currency} {results.customsBase}</dd></div>
+              <div className="flex justify-between py-1"><dt>Duty</dt><dd>{currency} {results.duty} {tariffRate ? `(${tariffRate}% tariff)` : ""}</dd></div>
+              <div className="flex justify-between py-1"><dt>Other</dt><dd>{currency} {results.other} {otherIsPercent ? `(percent ${otherTaxes}%)` : ``}</dd></div>
+              <div className="flex justify-between py-1"><dt>VAT / Sales Tax</dt><dd>{currency} {results.vatAmt} {vatRate ? `(${vatRate}%)` : ""}</dd></div>
+              <div className="border-t mt-2 pt-2 flex justify-between font-semibold"><dt>Total Landed Cost</dt><dd>{currency} {results.total}</dd></div>
+            </dl>
+          </div>
+
+          <div className="p-4 border rounded-lg">
+            <h3 className="font-semibold">How to use & notes</h3>
+            <ul className="list-disc list-inside text-sm text-gray-700 mt-2">
+              <li>HS code must be accurate — duty depends on the precise 6-10 digit code.</li>
+              <li>Auto-lookup currently demonstrates GOV.UK Trade Tariff for UK destinations. Add more country APIs server-side (WTO, Market Access Map, Canada CARM, etc.).</li>
+              <li>Some countries apply duties on CIF (cost + insurance + freight). Modify <code>customsBase</code> calculation if needed.</li>
+              <li>For production: move API keys and complex parsing to a server-side service to avoid exposing credentials and to normalize tariff regime logic.</li>
+            </ul>
+
+            <div className="mt-3 text-xs text-gray-500">
+              Example data sources: GOV.UK Trade Tariff API, WTO Tariff APIs, Canada CARM Tariff API, Market Access Map and Easyship HS API.
+            </div>
+          </div>
+        </section>
+
+        <footer className="mt-6 text-xs text-gray-500">Built for quick demos — copy, extend and deploy. Add server-side HS classification & tariff normalization for production.</footer>
+      </main>
+    </div>
+  );
+}
